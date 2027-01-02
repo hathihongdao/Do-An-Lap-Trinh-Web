@@ -3,48 +3,102 @@
 namespace Modules\Project\Http\Controllers;
 
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 use Illuminate\Routing\Controller;
 use Modules\Project\Http\Requests\ManageProjectMemberRequest;
+use Modules\Project\Models\Project;
+use Modules\Project\Models\ProjectMember;
 
 class ProjectMemberController extends Controller
 {
-    public function index(int $projectId): JsonResponse
+    public function index(Request $request, int $projectId): JsonResponse
     {
-        // TODO: Return project members with roles (manager, member, reviewer)
+        $project = Project::findOrFail($projectId);
+        $project->authorizeRead($request->user());
+
+        $members = $project->memberships()
+            ->with('user:id,name,email')
+            ->orderBy('role')
+            ->get();
+
         return response()->json([
-            'message' => 'Project members scaffold',
-            'project_id' => $projectId,
-            'data' => [],
+            'message' => 'Danh sách thành viên dự án',
+            'project_id' => $project->id,
+            'data' => $members,
         ]);
     }
 
     public function store(ManageProjectMemberRequest $request, int $projectId): JsonResponse
     {
-        // TODO: Add user to project with role (manager, member, reviewer)
+        $project = Project::findOrFail($projectId);
+        $project->authorizeManage($request->user());
+
+        $data = $request->validated();
+
+        $member = ProjectMember::updateOrCreate(
+            [
+                'project_id' => $project->id,
+                'user_id' => $data['user_id'],
+            ],
+            [
+                'role' => $data['role'],
+                'is_external' => $data['is_external'] ?? false,
+                'can_view_all_tasks' => $data['can_view_all_tasks'] ?? true,
+                'joined_at' => now(),
+            ]
+        );
+
         return response()->json([
-            'message' => 'Project member added scaffold',
-            'project_id' => $projectId,
-            'data' => $request->validated(),
+            'message' => 'Thêm thành viên dự án thành công.',
+            'project_id' => $project->id,
+            'data' => $member->load('user:id,name,email'),
         ], 201);
     }
 
     public function update(ManageProjectMemberRequest $request, int $projectId, int $userId): JsonResponse
     {
-        // TODO: Update member role (manager only)
+        $project = Project::findOrFail($projectId);
+        $project->authorizeManage($request->user());
+
+        $member = ProjectMember::where('project_id', $project->id)
+            ->where('user_id', $userId)
+            ->firstOrFail();
+
+        $data = $request->validated();
+        $member->update([
+            'role' => $data['role'],
+            'is_external' => $data['is_external'] ?? $member->is_external,
+            'can_view_all_tasks' => $data['can_view_all_tasks'] ?? $member->can_view_all_tasks,
+        ]);
+
         return response()->json([
-            'message' => 'Project member updated scaffold',
-            'project_id' => $projectId,
+            'message' => 'Cập nhật vai trò thành viên thành công.',
+            'project_id' => $project->id,
             'user_id' => $userId,
-            'data' => $request->validated(),
+            'data' => $member->fresh('user:id,name,email'),
         ]);
     }
 
-    public function destroy(int $projectId, int $userId): JsonResponse
+    public function destroy(Request $request, int $projectId, int $userId): JsonResponse
     {
-        // TODO: Remove member from project (manager only)
+        $project = Project::findOrFail($projectId);
+        $project->authorizeManage($request->user());
+
+        $member = ProjectMember::where('project_id', $project->id)
+            ->where('user_id', $userId)
+            ->firstOrFail();
+
+        if ($project->owner_id === $userId) {
+            return response()->json([
+                'message' => 'Không thể xóa chủ sở hữu (owner) khỏi dự án.',
+            ], 422);
+        }
+
+        $member->delete();
+
         return response()->json([
-            'message' => 'Project member removed scaffold',
-            'project_id' => $projectId,
+            'message' => 'Đã xóa thành viên khỏi dự án.',
+            'project_id' => $project->id,
             'user_id' => $userId,
         ]);
     }
